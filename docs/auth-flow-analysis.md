@@ -91,7 +91,7 @@ Identical to stage 1 above except that the browser does the credential and CAPTC
 Authorization codes are single use and valid for about ten minutes.
 
 ### Every run
-The stored `session` cookie is sent as-is. One `GET /api/v2/user/profile` validates it: `401` means expired or revoked (the session is cleared and a login is requested again); anything else proceeds to the backup.
+The stored `session` cookie is sent as-is. One `GET /api/v2/user/profile` validates it: `401` means expired or revoked (the session is cleared and a login is requested again); the `Set-Cookie` on that response carries the re-signed session, which is written back so the 14-day window restarts; then the backup proceeds.
 
 ### Lifetimes, measured on 2026-11-20
 | Credential | Lifetime | Notes |
@@ -99,7 +99,7 @@ The stored `session` cookie is sent as-is. One `GET /api/v2/user/profile` valida
 | Auth0 access token | 15 minutes | From its `exp` claim. |
 | Auth0 refresh token | **dies after 15–30 minutes idle** | Accepted after 15 min unused, rejected after 30; a family refreshed every 10 min stayed alive for hours. Rotation with reuse detection: using a rotated-out token after a grace window of 5–20 min revokes the whole family. This is why the tool does not keep it: a daily job cannot refresh every quarter hour. |
 | MBD token (gateway JWT) | 10 hours | From its `exp`; reusable, not single-use. |
-| MyBrightDay `session` cookie | **about one year** | The cookie payload carries `expires` one year after issue; the browser-facing `Max-Age` is 14 days but the server honours the payload. Re-issued unchanged on every response. Survived at least one hour idle in testing; see the troubleshooting notes for behaviour on logout. |
+| MyBrightDay `session` cookie | **14 days from its last signing, sliding** | The cookie is `payload.timestamp.signature`; the server accepts it for 14 days after the timestamp (matching the cookie's `Max-Age`) and re-signs it with a fresh timestamp on every response. The payload's `expires` field, a year out, is not what the server enforces: a session signed 2026-11-21 14:36 UTC was accepted 2026-12-05 09:53 and rejected 2026-12-06. The tool therefore stores the re-issued value after every run. |
 
 ### Not available on this client
 - Device authorization grant (`/oauth/device/code`): `unauthorized_client`.

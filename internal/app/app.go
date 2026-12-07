@@ -91,6 +91,7 @@ type RunOptions struct {
 var (
 	checkSession    = func(ctx context.Context, c *mybrightday.Client) error { return c.CheckSession(ctx) }
 	newGooglePhotos = googlephotos.New
+	saveSession     = mybrightday.SaveSession
 )
 
 // Download fetches photos from the MyBrightDay API for the configured date range,
@@ -119,6 +120,16 @@ func Download(ctx context.Context, cfg *Config, opts RunOptions) error {
 	}
 	if err != nil {
 		return fmt.Errorf("checking MyBrightDay session: %w", err)
+	}
+	// The API re-signs the session on every response and only honours
+	// signatures from the last 14 days, so keep the refreshed value or the
+	// stored one goes stale a fortnight after login.
+	if refreshed := mbd.RefreshedSession(); refreshed != "" {
+		if err := saveSession(refreshed); err != nil {
+			return fmt.Errorf("saving refreshed MyBrightDay session: %w", err)
+		}
+		cfg.MyBrightDay.Session = refreshed
+		slog.Debug("Stored refreshed MyBrightDay session", "path", mybrightday.SessionPath())
 	}
 	warnIfSessionExpiringSoon(cfg.MyBrightDay.Session)
 

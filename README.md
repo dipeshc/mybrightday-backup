@@ -18,14 +18,14 @@ To set this up for your own account:
 3.  **Enable the Workflows**: Go to the **Actions** tab in your fork and enable both the "Daily Backup" and "Keep Alive" workflows. Keep Alive runs weekly and exists only to stop GitHub auto-disabling the Daily Backup after 60 days of repository inactivity.
 4.  **Log in (two runs)**: Open "Daily Backup", click **Run workflow**, and run it with the boxes empty. It stops with a message in the job summary containing two links: one to log in to MyBrightDay, one to sign in to Google. Open each, sign in, and you will land on a page that says "This site can't be reached" — that is expected. Copy the whole address from the address bar each time, then run the workflow again with the two addresses pasted into the **mybrightday_callback_url** and **google_callback_url** boxes. That run saves both logins and does your first backup. The links are valid for ten minutes.
 
-That's it. Your logins are kept encrypted in the repository's Actions cache. The MyBrightDay login lasts about a year; the workflow warns in its summary for thirty days before it expires, and when it does, the next run shows the same login message and you repeat step 4 for MyBrightDay only.
+That's it. Your logins are kept encrypted in the repository's Actions cache. The MyBrightDay login is renewed on every run and only expires after 14 days without one, so as long as the daily backup keeps running you never log in again. If the workflow sits idle for longer than that (or for a week, after which GitHub drops the cache), the next run shows the same login message and you repeat step 4 for MyBrightDay only.
 
 ### Running Manually
 
 Download the latest binary for your operating system from the [Releases](https://github.com/dipeshc/mybrightday-backup/releases) page.
 
 1.  **Download Photos**:
-    Download photos for a specific date or range. The first run opens your browser to log in to MyBrightDay and saves the login under `./config/`; later runs use it without asking.
+    Download photos for a specific date or range. The first run opens your browser to log in to MyBrightDay and saves the login under `./config/`; later runs use and renew it without asking. It expires only after 14 days without a run.
     ```bash
     ./mbdb --date=2026-06-15
     ```
@@ -60,7 +60,7 @@ For a full list of options and details on the configuration system, see the [Con
 ## Troubleshooting & Known Issues
 
 * **Google Photos Unverified App Warning**: By default, the application uses an embedded Google Cloud project for OAuth. Because this project is not officially verified by Google, you will see a warning screen saying "Google hasn't verified this app" when signing in to Google. You can safely click "Advanced" and "Go to MyBrightDay Backup (unsafe)" to proceed. Alternatively, you can configure your own Custom Google Cloud Project (see the [Google Photos Guide](docs/google-photos.md)).
-* **"MyBrightDay rejected the stored session"**: The login expired (about a year after logging in) or was revoked, for example by logging out of the MyBrightDay website. The tool clears it. Locally, the next run opens the browser to log in again; on GitHub Actions, the same run writes the login message to its job summary.
+* **"MyBrightDay rejected the stored session"**: The login expired (the tool had not run for 14 days) or was revoked, for example by logging out of the MyBrightDay website. The tool clears it. Locally, the next run opens the browser to log in again; on GitHub Actions, the same run writes the login message to its job summary.
 * **"Google rejected the stored Google Photos login"**: Google revoked or expired the token (for example after you removed the app's access in your Google Account). The tool clears it and asks you to sign in to Google again, the same way as for MyBrightDay. If the message names the environment variable, flag, or config file instead, the dead token is coming from there rather than from a login this tool made; on GitHub Actions a login made through the workflow takes over automatically, so just repeat the two-run login, and otherwise remove or replace that value.
 * **"The login link has expired"**: Login links last ten minutes. Run again without the callback address to get a fresh one.
 * **"MyBrightDay login needs port 4200"**: Bright Horizons only allows the login to return to `localhost:4200`, so the port cannot be changed. Free the port, or follow the on-screen instructions to finish the login by pasting the address you land on.

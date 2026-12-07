@@ -72,7 +72,7 @@ The following tables detail the available configuration options.
 
 | Flag | Env Var | YAML Key | Default | Description |
 |------|---------|----------|---------|-------------|
-| `--mybrightday.session` | `MYBRIGHTDAY_SESSION` | `mybrightday.session` | | Session cookie saved by logging in through the browser (the first run does this). Valid for about a year. |
+| `--mybrightday.session` | `MYBRIGHTDAY_SESSION` | `mybrightday.session` | | Session cookie saved by logging in through the browser (the first run does this). Renewed and rewritten on every run; expires after 14 days without a run, so supply it via the config file rather than a flag or env var if you want the renewal to stick. |
 | `--mybrightday.baseurl` | `MYBRIGHTDAY_BASE_URL` | `mybrightday.base_url` | `https://mybrightday.brighthorizons.com` | MyBrightDay API base URL |
 
 ### Local Storage

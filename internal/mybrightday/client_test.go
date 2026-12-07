@@ -400,3 +400,38 @@ func TestCheckSessionStatusMapping(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckSessionCapturesReissuedCookie(t *testing.T) {
+	t.Run("re-issued value is reported", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "newer-value", Path: "/"})
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer ts.Close()
+		c := NewClient(ts.URL, "older-value")
+		if err := c.CheckSession(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.RefreshedSession(); got != "newer-value" {
+			t.Errorf("RefreshedSession = %q, want newer-value", got)
+		}
+	})
+	t.Run("same value or no cookie means nothing to save", func(t *testing.T) {
+		for _, reissue := range []string{"", "same-value"} {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if reissue != "" {
+					http.SetCookie(w, &http.Cookie{Name: "session", Value: reissue, Path: "/"})
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			c := NewClient(ts.URL, "same-value")
+			if err := c.CheckSession(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got := c.RefreshedSession(); got != "" {
+				t.Errorf("reissue=%q: RefreshedSession = %q, want empty", reissue, got)
+			}
+			ts.Close()
+		}
+	})
+}

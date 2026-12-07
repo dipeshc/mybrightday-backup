@@ -3,7 +3,8 @@ name: Daily Backup
 # How this job logs in
 # --------------------
 # mbdb keeps two logins under its config directory: a MyBrightDay session
-# (valid for about a year) and a Google Photos refresh token. Both are made
+# (renewed on every run; expires after 14 days without one) and a Google
+# Photos refresh token. Both are made
 # through your browser, once. This job keeps that directory between runs in
 # the Actions cache, encrypted with the MBD_STATE_KEY secret. Nothing else in
 # the repository ever holds them.
@@ -202,7 +203,7 @@ jobs:
 
           if grep -q "session expires soon" run.log; then
             {
-              echo '> **Your MyBrightDay login expires soon.** Run this workflow by hand before then and follow the login steps it shows, so the backups keep running. Details are in the log.'
+              echo '> **Your MyBrightDay login expires soon.** It is renewed on every run, so this means the refreshed login is not being saved between runs; check that the Encrypt and Save steps are succeeding. Details are in the log.'
               echo
             } >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -234,7 +235,7 @@ jobs:
               echo
               echo 'Only paste addresses you landed on yourself, after signing in with your own accounts.'
               echo 'That run saves the logins and does the backup. You will not need to do this again until a login'
-              echo 'expires (about a year for MyBrightDay), when this same message will come back.'
+              echo 'expires (MyBrightDay: after 14 days without a run), when this same message will come back.'
             } >> "$GITHUB_STEP_SUMMARY"
             echo "needs_login=true" >> "$GITHUB_OUTPUT"
             echo "Login needed. See the job summary."

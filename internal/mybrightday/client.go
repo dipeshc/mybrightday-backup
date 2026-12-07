@@ -28,6 +28,9 @@ type Client struct {
 	httpClient *http.Client
 	baseURL    string
 	cookie     string
+	// refreshed is the newest session value the API re-issued during this
+	// run, or "" if none was seen.
+	refreshed string
 }
 
 // MediaItem is a single photo attachment returned by the media feed.
@@ -122,6 +125,7 @@ func (c *Client) CheckSession(ctx context.Context) error {
 	}
 	defer resp.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	c.noteRefreshedSession(resp)
 
 	switch resp.StatusCode {
 	case http.StatusOK:
@@ -133,6 +137,28 @@ func (c *Client) CheckSession(ctx context.Context) error {
 	default:
 		return fmt.Errorf("session check returned status %d", resp.StatusCode)
 	}
+}
+
+// noteRefreshedSession records a session cookie the API re-issued on resp.
+// The server re-signs the session with a fresh timestamp on every response
+// and only honours a signature from the last 14 days, so the newest value is
+// the one worth keeping.
+func (c *Client) noteRefreshedSession(resp *http.Response) {
+	for _, ck := range resp.Cookies() {
+		if ck.Name == "session" && ck.Value != "" {
+			c.refreshed = ck.Value
+		}
+	}
+}
+
+// RefreshedSession returns the newest session value the API re-issued during
+// this run, or "" if it has not re-issued one. Persist it so the session's
+// 14-day window restarts from this run.
+func (c *Client) RefreshedSession() string {
+	if c.refreshed == "" || "session="+c.refreshed == c.cookie {
+		return ""
+	}
+	return c.refreshed
 }
 
 // GetCenterInfo fetches center information from the MyBrightDay API.

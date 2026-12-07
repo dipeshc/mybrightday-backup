@@ -239,6 +239,7 @@ func tinyMP4(t *testing.T) []byte {
 
 // mbdServerOptions tweaks individual endpoints of the fake MyBrightDay API.
 type mbdServerOptions struct {
+	reissueSession   string // if set, the profile endpoint re-issues the session cookie with this value
 	dependents       []map[string]string
 	dependentsStatus int
 	centerStatus     int
@@ -262,6 +263,9 @@ func startMBDServer(t *testing.T, opts mbdServerOptions) *httptest.Server {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v2/user/profile", func(w http.ResponseWriter, r *http.Request) {
+		if opts.reissueSession != "" {
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: opts.reissueSession, Path: "/"})
+		}
 		json.NewEncoder(w).Encode(map[string]string{"id": "g1"})
 	})
 	mux.HandleFunc("/api/v2/dependents/guardian/g1", func(w http.ResponseWriter, r *http.Request) {
@@ -698,91 +702,80 @@ func TestRejectedSessionInteractiveExplains(t *testing.T) {
 	}
 }
 
+// signedSessionCookie builds a cookie whose middle segment is the given
+// signing time, as the server encodes it.
+func signedSessionCookie(signedAt time.Time) string {
+	ts := signedAt.Unix()
+	raw := []byte{byte(ts >> 24), byte(ts >> 16), byte(ts >> 8), byte(ts)}
+	return base64.RawURLEncoding.EncodeToString([]byte(`{"is_logged_in":true}`)) + "." + base64.RawURLEncoding.EncodeToString(raw) + ".sig"
+}
+
 func TestSessionExpiryWarning(t *testing.T) {
 	var buf bytes.Buffer
 	orig := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(orig) })
 
-	soon := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"expires":%d}`, time.Now().Add(10*24*time.Hour).Unix()))) + ".x.y"
-	warnIfSessionExpiringSoon(soon)
+	// Signed 13 days ago: one day of the 14-day window left, warn.
+	warnIfSessionExpiringSoon(signedSessionCookie(time.Now().Add(-13 * 24 * time.Hour)))
 	if !strings.Contains(buf.String(), "expires soon") {
-		t.Errorf("no warning for a session expiring in 10 days: %q", buf.String())
+		t.Errorf("no warning for a session with one day left: %q", buf.String())
 	}
 	buf.Reset()
-	far := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"expires":%d}`, time.Now().Add(300*24*time.Hour).Unix()))) + ".x.y"
-	warnIfSessionExpiringSoon(far)
+	// Signed just now: a full window ahead, no warning.
+	warnIfSessionExpiringSoon(signedSessionCookie(time.Now()))
 	if strings.Contains(buf.String(), "expires soon") {
-		t.Errorf("unexpected warning for a session expiring in 300 days: %q", buf.String())
+		t.Errorf("unexpected warning for a freshly signed session: %q", buf.String())
 	}
 }
 
-func TestRejectedGoogleTokenIsClearedAndLinkIssued(t *testing.T) {
+func TestRefreshedSessionIsPersisted(t *testing.T) {
 	stubTerminal(t, false)
-	stubSession(t, nil)
-	calls := stubLogins(t)
+	stubLogins(t)
 	t.Setenv("CONFIG_FILES_DIR", t.TempDir())
-	if err := googlephotos.SaveRefreshToken("g0tok-stored-secret"); err != nil {
-		t.Fatal(err)
-	}
-	orig := newGooglePhotos
-	newGooglePhotos = func(ctx context.Context, cfg googlephotos.Config, dryRun bool) (*googlephotos.GooglePhotosStorage, error) {
-		return nil, fmt.Errorf("initialising: %w", googlephotos.ErrTokenRejected)
-	}
-	t.Cleanup(func() { newGooglePhotos = orig })
+	// The real session check against a fake API that re-signs the cookie.
+	ts := startMBDServer(t, mbdServerOptions{reissueSession: "fresh-session"})
+	cfg := testDownloadConfig(t, ts.URL)
+	cfg.MyBrightDay.Session = "old-session"
 
-	cfg := testDownloadConfig(t, "http://unused.test")
-	cfg.GooglePhotos.Enabled = true
-	cfg.GooglePhotos.RefreshToken = "g0tok-stored-secret"
+	var saved []string
+	origSave := saveSession
+	saveSession = func(sess string) error {
+		saved = append(saved, sess)
+		return nil
+	}
+	t.Cleanup(func() { saveSession = origSave })
 
-	var out bytes.Buffer
-	err := Download(context.Background(), cfg, RunOptions{Stdout: &out})
-	if !errors.Is(err, ErrLoginRequired) {
-		t.Fatalf("err = %v, want ErrLoginRequired", err)
+	if err := Download(context.Background(), cfg, RunOptions{Stdout: &bytes.Buffer{}}); err != nil {
+		t.Fatalf("Download: %v", err)
 	}
-	if calls.googleDeleted != 1 || googlephotos.LoadRefreshToken() != "" {
-		t.Errorf("deleted = %d, stored = %q; want the dead token removed", calls.googleDeleted, googlephotos.LoadRefreshToken())
+	if len(saved) != 1 || saved[0] != "fresh-session" {
+		t.Errorf("saved sessions = %v, want [fresh-session]", saved)
 	}
-	if !strings.HasPrefix(out.String(), "login-url google_photos ") {
-		t.Errorf("stdout = %q, want a fresh Google login link", out.String())
-	}
-	if strings.Contains(err.Error()+out.String(), "g0tok-stored-secret") {
-		t.Error("output leaks the token value")
+	if cfg.MyBrightDay.Session != "fresh-session" {
+		t.Errorf("cfg session = %q, want the refreshed value", cfg.MyBrightDay.Session)
 	}
 }
 
-func TestRejectedGoogleTokenFromEnvLeavesStoredFileAlone(t *testing.T) {
+func TestUnchangedSessionIsNotRewritten(t *testing.T) {
 	stubTerminal(t, false)
-	stubSession(t, nil)
-	calls := stubLogins(t)
+	stubLogins(t)
 	t.Setenv("CONFIG_FILES_DIR", t.TempDir())
-	if err := googlephotos.SaveRefreshToken("g0tok-good-stored"); err != nil {
-		t.Fatal(err)
-	}
-	orig := newGooglePhotos
-	newGooglePhotos = func(ctx context.Context, cfg googlephotos.Config, dryRun bool) (*googlephotos.GooglePhotosStorage, error) {
-		return nil, fmt.Errorf("initialising: %w", googlephotos.ErrTokenRejected)
-	}
-	t.Cleanup(func() { newGooglePhotos = orig })
+	ts := startMBDServer(t, mbdServerOptions{})
+	cfg := testDownloadConfig(t, ts.URL)
 
-	cfg := testDownloadConfig(t, "http://unused.test")
-	cfg.GooglePhotos.Enabled = true
-	// The run is using a different token than the stored one, i.e. it came
-	// from the environment or a flag.
-	cfg.GooglePhotos.RefreshToken = "g0tok-dead-from-env"
+	var saved []string
+	origSave := saveSession
+	saveSession = func(sess string) error {
+		saved = append(saved, sess)
+		return nil
+	}
+	t.Cleanup(func() { saveSession = origSave })
 
-	var out bytes.Buffer
-	err := Download(context.Background(), cfg, RunOptions{Stdout: &out})
-	if err == nil || errors.Is(err, ErrLoginRequired) || !strings.Contains(err.Error(), "environment variable") {
-		t.Errorf("err = %v, want a plain error naming the env/flag source", err)
+	if err := Download(context.Background(), cfg, RunOptions{Stdout: &bytes.Buffer{}}); err != nil {
+		t.Fatalf("Download: %v", err)
 	}
-	if calls.googleDeleted != 0 || googlephotos.LoadRefreshToken() != "g0tok-good-stored" {
-		t.Errorf("deleted = %d, stored = %q; the stored login must be left alone", calls.googleDeleted, googlephotos.LoadRefreshToken())
-	}
-	if calls.googleBegins != 0 || out.Len() != 0 {
-		t.Errorf("a login link was issued (%q) although the stored login was not the problem", out.String())
-	}
-	if strings.Contains(err.Error(), "g0tok") {
-		t.Error("error leaks a token value")
+	if len(saved) != 0 {
+		t.Errorf("saved sessions = %v, want none when the API did not re-issue one", saved)
 	}
 }

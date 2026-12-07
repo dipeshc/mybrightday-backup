@@ -24,8 +24,10 @@ var ErrLoginRequired = errors.New("login required")
 const LoginURLPrefix = "login-url"
 
 // sessionWarnAhead is how far before the MyBrightDay session's expiry the
-// run starts warning.
-const sessionWarnAhead = 30 * 24 * time.Hour
+// run starts warning. Each run refreshes the session for a full
+// mybrightday.SessionLifetime, so being this close means the refreshed
+// value is not being persisted between runs.
+const sessionWarnAhead = 3 * 24 * time.Hour
 
 // Seams so tests can stub the terminal check and the login flows.
 var (
@@ -117,7 +119,7 @@ func sessionRejected(cfg *Config, stdout io.Writer) error {
 	}
 	cfg.MyBrightDay.Session = ""
 	if isTerminal() {
-		return errors.New("MyBrightDay rejected the stored session. This happens when it expires (about a year after logging in) or after logging out of the website. It has been cleared; run mbdb again to log in")
+		return errors.New("MyBrightDay rejected the stored session. This happens after 14 days without a run, or after logging out of the website. It has been cleared; run mbdb again to log in")
 	}
 	u, err := mbdBeginLogin()
 	if err != nil {
@@ -160,7 +162,7 @@ func warnIfSessionExpiringSoon(session string) {
 		return
 	}
 	if until := time.Until(exp); until < sessionWarnAhead {
-		slog.Warn("MyBrightDay session expires soon; log in again before then to avoid a failed backup",
+		slog.Warn("MyBrightDay session expires soon; it is renewed on every run, so this means the refreshed session is not being saved between runs",
 			"expires", exp.UTC().Format("2006-01-02"), "days_left", int(until.Hours()/24))
 	}
 }

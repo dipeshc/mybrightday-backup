@@ -29,7 +29,7 @@ The tool parses these strings into start and end dates.
 
 The tool checks that every login it needs is present: a MyBrightDay session always, and a Google Photos token when that destination is enabled. Anything missing is obtained right there: at a terminal the browser opens and the run waits for you to sign in; without a terminal the run prints a login link per provider, records the pending login under the config directory, and exits with status 3 so a later run can finish the login with `--callback-url`.
 
-The MyBrightDay session is then validated with one API call. A 401 means it expired (about a year after login) or was revoked; the session is cleared and the run asks for a login again. A session within thirty days of its embedded expiry logs a warning. The session cookie never changes, so nothing is written back after a successful run.
+The MyBrightDay session is then validated with one API call. A 401 means it expired (14 days without a run) or was revoked; the session is cleared and the run asks for a login again. The server re-signs the cookie on every response and only accepts signatures from the last 14 days, so the refreshed value is written back to `config/mybrightday/session` right after the check, restarting the window. A session within three days of expiry logs a warning, which can only happen if that write-back is not being kept.
 
 ## 3. Storage Initialisation
 

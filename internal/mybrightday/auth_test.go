@@ -228,21 +228,29 @@ func TestSessionFiles(t *testing.T) {
 	}
 }
 
-func fakeSessionCookie(expires float64) string {
-	payload, _ := json.Marshal(map[string]any{"is_logged_in": true, "user_id": "u", "expires": expires})
-	return base64.RawURLEncoding.EncodeToString(payload) + ".Zz.sig"
+// fakeSessionCookie builds a cookie shaped like the server's: a base64 JSON
+// payload, a base64 big-endian signing timestamp, and a signature.
+func fakeSessionCookie(signedAt time.Time) string {
+	payload, _ := json.Marshal(map[string]any{"is_logged_in": true, "user_id": "u", "expires": float64(signedAt.AddDate(1, 0, 0).Unix())})
+	ts := signedAt.Unix()
+	raw := []byte{byte(ts >> 24), byte(ts >> 16), byte(ts >> 8), byte(ts)}
+	return base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(raw) + ".sig"
 }
 
-func TestSessionExpiry(t *testing.T) {
-	want := time.Now().Add(300 * 24 * time.Hour).Truncate(time.Second)
-	got, ok := SessionExpiry(fakeSessionCookie(float64(want.Unix())))
-	if !ok || !got.Equal(want) {
-		t.Errorf("SessionExpiry = %v, %v; want %v, true", got, ok, want)
+func TestSessionExpiryUsesSigningTimestampNotPayload(t *testing.T) {
+	signedAt := time.Date(2026, 11, 21, 14, 36, 59, 0, time.UTC)
+	got, ok := SessionExpiry(fakeSessionCookie(signedAt))
+	if !ok {
+		t.Fatal("SessionExpiry failed on a well-formed cookie")
+	}
+	want := signedAt.Add(SessionLifetime)
+	if !got.Equal(want) {
+		t.Errorf("SessionExpiry = %v, want signing time + 14 days = %v (not the payload's one-year expires)", got, want)
 	}
 	if _, ok := SessionExpiry("not-a-cookie"); ok {
 		t.Error("garbage reported an expiry")
 	}
-	if _, ok := SessionExpiry(base64.RawURLEncoding.EncodeToString([]byte(`{"no":"expires"}`)) + ".x.y"); ok {
-		t.Error("payload without expires reported an expiry")
+	if _, ok := SessionExpiry("a.b"); ok {
+		t.Error("two-segment value reported an expiry")
 	}
 }

@@ -58,8 +58,8 @@ func newAuthClient() (*http.Client, *cookiejar.Jar) {
 // session), fetch an MBD token, and redeem it for the session.
 //
 // The refresh token Auth0 also issues is deliberately discarded: on this
-// tenant it dies after a few idle minutes, while the session cookie is valid
-// for about a year.
+// tenant it dies after a few idle minutes, while the session cookie lasts
+// 14 days from its last use and is renewed on every run.
 func CompleteLogin(ctx context.Context, code, verifier string) (string, error) {
 	client, jar := newAuthClient()
 
@@ -257,24 +257,34 @@ func DeleteSession() error {
 	return oauthlogin.RemoveSecretFile(SessionPath())
 }
 
-// SessionExpiry reads the expiry embedded in the session cookie's payload.
-// The cookie is a signed, dot-separated token whose first part is base64
-// JSON with an "expires" Unix timestamp. The signature is not verified
-// (the server does that); this is only used to warn ahead of expiry.
+// SessionLifetime is how long the MyBrightDay server honours a session
+// signature. Measured: a session minted 2026-11-21 14:36 UTC was accepted on
+// 2026-12-05 09:53 UTC and rejected on 2026-12-06. The payload also carries
+// an "expires" a year out, but the server does not use it.
+const SessionLifetime = 14 * 24 * time.Hour
+
+// SessionExpiry reports when the session will stop being accepted unless it
+// is refreshed: the signing timestamp in the cookie's middle segment plus
+// SessionLifetime. The server re-signs the cookie on every response, so a
+// persisted refresh moves this forward.
 func SessionExpiry(session string) (time.Time, bool) {
-	first := strings.SplitN(session, ".", 2)[0]
-	data, err := base64.RawURLEncoding.DecodeString(first)
-	if err != nil {
-		data, err = base64.URLEncoding.DecodeString(first)
-	}
-	if err != nil {
+	parts := strings.Split(session, ".")
+	if len(parts) != 3 {
 		return time.Time{}, false
 	}
-	var payload struct {
-		Expires float64 `json:"expires"`
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		raw, err = base64.URLEncoding.DecodeString(parts[1])
 	}
-	if json.Unmarshal(data, &payload) != nil || payload.Expires == 0 {
+	if err != nil || len(raw) == 0 || len(raw) > 8 {
 		return time.Time{}, false
 	}
-	return time.Unix(int64(payload.Expires), 0), true
+	var ts int64
+	for _, b := range raw {
+		ts = ts<<8 | int64(b)
+	}
+	if ts <= 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(ts, 0).Add(SessionLifetime), true
 }
