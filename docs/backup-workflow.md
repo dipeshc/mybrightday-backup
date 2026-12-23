@@ -60,6 +60,9 @@ Each attachment has a unique `AttachmentID` and a `CaptureTime`.
 
 ## 7. Processing Loop
 
+
+An attachment that the feed lists but whose file answers 404 (gone from MyBrightDay's storage) is logged as a warning and skipped; it does not count as an error, since it would otherwise fail every run for as long as it stayed in the date window.
+
 For each discovered attachment, the tool performs the following:
 
 ### Download & Conversion

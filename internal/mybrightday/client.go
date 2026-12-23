@@ -23,6 +23,12 @@ const captureTimeLayout = "2006-01-02T15:04:05"
 // nominatimSearchURL is a variable so tests can point geocoding at a fake server.
 var nominatimSearchURL = "https://nominatim.openstreetmap.org/search"
 
+// ErrMediaGone is returned (wrapped) when MyBrightDay or its storage answers
+// 404 for an attachment: the feed still lists it but the file is no longer
+// there. Callers should skip it rather than treat the run as failed, since it
+// will stay missing for as long as it stays in the date window.
+var ErrMediaGone = errors.New("attachment no longer available")
+
 // Client makes authenticated requests to the MyBrightDay API.
 type Client struct {
 	httpClient *http.Client
@@ -380,6 +386,9 @@ func (c *Client) DownloadMedia(ctx context.Context, attachmentID string) ([]byte
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, "", fmt.Errorf("attachment %s: %w", attachmentID, ErrMediaGone)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", fmt.Errorf("media download returned status %d for attachment %s", resp.StatusCode, attachmentID)
 	}
@@ -434,6 +443,9 @@ func (c *Client) fetchSignedURL(ctx context.Context, signedURL string) ([]byte, 
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, ErrMediaGone
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("signed url returned status %d", resp.StatusCode)
 	}

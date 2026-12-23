@@ -298,8 +298,38 @@ func TestDownloadMediaError(t *testing.T) {
 	defer ts.Close()
 
 	_, _, err := NewClient(ts.URL, "tok").DownloadMedia(context.Background(), "att1")
-	if err == nil || !strings.Contains(err.Error(), "status 404") {
-		t.Errorf("err = %v, want status 404 error", err)
+	if !errors.Is(err, ErrMediaGone) {
+		t.Errorf("err = %v, want ErrMediaGone for a 404", err)
+	}
+}
+
+func TestDownloadMediaSignedURLGone(t *testing.T) {
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "gone", http.StatusNotFound)
+	}))
+	defer storage.Close()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"signed_url":"` + storage.URL + `/x","mime_type":"image/jpeg"}`))
+	}))
+	defer api.Close()
+
+	_, _, err := NewClient(api.URL, "tok").DownloadMedia(context.Background(), "att1")
+	if !errors.Is(err, ErrMediaGone) {
+		t.Errorf("err = %v, want ErrMediaGone for a 404 from storage", err)
+	}
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "nope", http.StatusForbidden)
+	}))
+	defer other.Close()
+	api2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"signed_url":"` + other.URL + `/x","mime_type":"image/jpeg"}`))
+	}))
+	defer api2.Close()
+	_, _, err = NewClient(api2.URL, "tok").DownloadMedia(context.Background(), "att1")
+	if err == nil || errors.Is(err, ErrMediaGone) {
+		t.Errorf("err = %v, want a plain error for a 403 from storage", err)
 	}
 }
 

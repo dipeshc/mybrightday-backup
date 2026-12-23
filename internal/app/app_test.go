@@ -408,7 +408,7 @@ func TestDownloadPerItemErrors(t *testing.T) {
 		stubAuth(t, "session-cookie", nil)
 		ts := startMBDServer(t, mbdServerOptions{
 			// Non-retryable status: a 5xx would stall on retries.
-			attachmentStatus: http.StatusNotFound,
+			attachmentStatus: http.StatusInternalServerError,
 			media: []map[string]string{
 				{"attachment_id": "att1", "capture_time": "2024-01-15T20:00:00"},
 			},
@@ -431,6 +431,20 @@ func TestDownloadPerItemErrors(t *testing.T) {
 		err := Download(context.Background(), testDownloadConfig(t, ts.URL), RunOptions{})
 		if err == nil || !strings.Contains(err.Error(), "per-item error") {
 			t.Errorf("err = %v, want per-item error summary", err)
+		}
+	})
+
+	t.Run("attachment gone from storage is skipped, not an error", func(t *testing.T) {
+		stubAuth(t, "session-cookie", nil)
+		ts := startMBDServer(t, mbdServerOptions{
+			attachmentStatus: http.StatusNotFound,
+			media: []map[string]string{
+				{"attachment_id": "gone1", "capture_time": "2024-01-15T20:00:00"},
+			},
+		})
+
+		if err := Download(context.Background(), testDownloadConfig(t, ts.URL), RunOptions{}); err != nil {
+			t.Errorf("Download = %v, want nil when the only attachment is gone", err)
 		}
 	})
 }

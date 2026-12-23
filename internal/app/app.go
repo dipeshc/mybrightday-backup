@@ -269,6 +269,11 @@ func Download(ctx context.Context, cfg *Config, opts RunOptions) error {
 
 		slog.Debug("Downloading media", "attachment_id", item.AttachmentID)
 		mediaData, contentType, err := mbd.DownloadMedia(ctx, item.AttachmentID)
+		if errors.Is(err, mybrightday.ErrMediaGone) {
+			// Listed by the feed but gone from storage; nothing to back up.
+			slog.Warn("Skipping attachment that is no longer available", "attachment_id", item.AttachmentID)
+			continue
+		}
 		if err != nil {
 			slog.Error("Error downloading media", "attachment_id", item.AttachmentID, "error", err)
 			totalErrors++
